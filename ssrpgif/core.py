@@ -23,14 +23,14 @@ class SSRPGInterface:
     def __init__(self, mode='sync', host="127.0.0.1", port=64649):
         if mode not in ['sync', 'async', 'exclusive']:
             raise ValueError("Mode must be one of 'sync', 'async', or 'exclusive'")
-        
+
         self._mode = mode
         self._client = _MindConnectClient(self, host, port)
         self._async_callbacks = {}
 
         # --- Integrated features ---
         self.cache = {}
-        
+
         self.command = commands.command.Command(self)
         #commands
         self.print=self.command.Print
@@ -104,7 +104,7 @@ class SSRPGInterface:
         """
         if self._mode == 'async':
             raise RuntimeError("step() is only for 'sync' and 'exclusive' modes.")
-            
+
         context, version = self._client.wait_for_signal()
         if version and version != self.PROTOCOL_VERSION:
             print(f"Warning: Protocol version mismatch! Client is v{self.PROTOCOL_VERSION}, Server is v{version}")
@@ -117,6 +117,8 @@ class SSRPGInterface:
                 self.command.run_queued_commands()
             finally:
                 self._client.send_eof()
+        else:
+            raise ConnectionAbortedError("Did not receive a response from the server.")
 
     def _sloppy_cast(self, s, target_type=None):
         if s is None: return None
@@ -139,7 +141,7 @@ class SSRPGInterface:
 
         response = self._client.send_and_receive_sync([[command] + list(args)])
         result = response[0] if response else None
-        
+
         self.cache[key] = result
         return result
 
@@ -149,7 +151,7 @@ class SSRPGInterface:
         """
         if self._mode != 'async':
             raise RuntimeError("call_async() is only for 'async' mode.")
-        
+
         request_id = self._client.send_request(requests)
         self._async_callbacks[request_id] = callback
 
@@ -159,7 +161,7 @@ class SSRPGInterface:
         """
         if self._mode == 'async':
             raise RuntimeError("multi_call is designed for sync/exclusive modes. Use call_async for async.")
-        
+
         return self._client.send_and_receive_sync(requests)
 
     def get_screen(self, x, y, w, h):
@@ -211,10 +213,10 @@ class _MindConnectClient:
         for req in requests:
             if not isinstance(req, (list, tuple)) or not req:
                 raise TypeError(f"Invalid request format: {req}. Requests must be non-empty lists or tuples.")
-            
+
             name = req[0]
             args = req[1:]
-            
+
             # For commands, the protocol is simpler.
             # Check if it's a command from the module.
             if name in [">", "play", "equipR", "equipL", "equip", "loadout", "activate", "enable", "disable", "brew"]:
@@ -265,6 +267,8 @@ class _MindConnectClient:
 
     def _receive_data(self):
         try:
+            if not self._sock:
+                raise ConnectionError("Not connected.")
             # Increased buffer size for large multi_call responses
             data = self._sock.recv(65536)
             if not data:
@@ -298,7 +302,7 @@ class _MindConnectClient:
                 return context, version
             else: # Fallback for older versions without version in signal
                 return signal_body if signal_body else "exclusive", None
-        
+
         raise ConnectionAbortedError(f"Expected a step signal (\x06), but got: {raw_data[:50]}")
 
     def start_async_listener(self, callback_handler):
